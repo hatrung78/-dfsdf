@@ -1,15 +1,18 @@
 /* Giao diện của app chat.
    File này vẽ màn hình và nối các nút bấm. Việc lưu trữ nằm ở store.js, việc đọc file đính kèm nằm ở files.js,
+   trí nhớ giữa các cuộc trò chuyện nằm ở memory.js, việc tóm gọn cuộc trò chuyện dài nằm ở compact.js,
    việc gọi Claude nằm ở claude.js. */
 (function () {
   'use strict';
 
   // Số phiên bản. Sửa app thì tăng số này và tăng cả CACHE trong sw.js cho khớp.
-  const BUILD = '2';
+  const BUILD = '3';
 
   const Store = window.Store;
   const Claude = window.Claude;
   const Files = window.Files;
+  const Memory = window.Memory;
+  const Compact = window.Compact;
   const $ = (id) => document.getElementById(id);
   const isTouch = () => matchMedia('(pointer: coarse)').matches;
 
@@ -139,18 +142,20 @@
     model: Claude.loadCfg().model,
     conversations: [],
     conversationId: null, // null nghĩa là cuộc trò chuyện mới, chưa lưu
-    history: [],          // các tin nhắn của cuộc trò chuyện đang mở, gửi kèm mỗi lần hỏi
+    history: [],          // mọi tin nhắn của cuộc trò chuyện đang mở
+    compact: null,        // nếu cuộc trò chuyện đã dài: bản tóm tắt phần cũ { upto, summary, at, turns }. Xem compact.js
     sending: false,
     abort: null,
     web: Claude.loadCfg().web,
     // Các file đang chờ gửi. Mỗi cái: { id, name, status: 'busy' | 'ok' | 'bad', att, error }.
     pending: [],
     nextFileId: 1,
+    compactNext: null,    // mã cuộc trò chuyện cần tóm gọn ở lượt hỏi tới (vì lượt trước bị đầy giữa chừng)
   };
 
   const fmtInt = new Intl.NumberFormat('vi-VN');
 
-  function metaText(modelId, inputTokens, outputTokens, searches) {
+  function metaText(modelId, inputTokens, outputTokens, searches, recalls, noted) {
     const m = Claude.modelOf(modelId);
     // Máy chủ có thể trả lời bằng model dự phòng, khi đó hiện đúng mã nó báo về.
     const parts = [m ? m.name : String(modelId || '').replace(/^claude-/, '')];
@@ -158,6 +163,8 @@
       parts.push(fmtInt.format(inputTokens) + ' token vào');
       parts.push(fmtInt.format(outputTokens) + ' token ra');
       if (searches) parts.push(searches + ' lượt tìm web');
+      if (recalls) parts.push('xem lại lịch sử ' + recalls + ' lần');
+      if (noted) parts.push('đã cập nhật ghi nhớ');
       const cost = Claude.cost(modelId, inputTokens, outputTokens, searches);
       // Ước tính theo giá niêm yết. Số thật thường thấp hơn nhờ bộ nhớ đệm.
       if (cost != null) parts.push(cost < 0.0001 ? 'dưới $0.0001' : 'tối đa khoảng $' + (cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)));
@@ -211,21 +218,33 @@
     const conversation = await Store.getConversation(id);
     if (!conversation) return loadConversations();
 
+    leaveConversation(id);
     state.conversationId = id;
     state.history = await Store.getMessages(id);
+    state.compact = conversation.compact || null;
     $('title').textContent = conversation.title;
     if (Claude.modelOf(conversation.model)) setModel(conversation.model);
 
+    renderHistory();
+    renderConversations();
+    scrollToBottom(true);
+  }
+
+  // Vẽ lại mọi tin nhắn của cuộc trò chuyện đang mở.
+  function renderHistory() {
     $('messages').textContent = '';
     for (const m of state.history) {
       const el = addMessage(m.role, m.content, m.attachments);
       if (m.role === 'assistant') {
         setSources(el, m.sources);
-        setMeta(el, m.stopped ? 'Đã dừng' : metaText(m.model, m.inputTokens, m.outputTokens, m.searches));
+        setMeta(el, m.stopped ? 'Đã dừng' : metaText(m.model, m.inputTokens, m.outputTokens, m.searches, m.recalls, m.noted));
+      }
+      // Vạch ngăn: phía trên đã được tóm gọn, Claude chỉ còn đọc nguyên văn phần phía dưới.
+      if (state.compact && m.id === state.compact.upto) {
+        const divider = addMessage('notice', 'Phần phía trên đã được tóm gọn. Claude chỉ còn nhớ ý chính của phần đó.');
+        divider.classList.add('divider');
       }
     }
-    renderConversations();
-    scrollToBottom(true);
   }
 
   async function deleteConversation(c) {
@@ -236,10 +255,18 @@
     await loadConversations();
   }
 
+  // Rời một cuộc trò chuyện thì nhờ phần trí nhớ tóm tắt nó (chạy ngầm), để cuộc trò chuyện khác biết nó nói về gì.
+  function leaveConversation(nextId) {
+    const previous = state.conversationId;
+    if (previous != null && previous !== nextId) Memory.touch(previous);
+  }
+
   function newChat() {
     if (state.sending) return;
+    leaveConversation(null);
     state.conversationId = null;
     state.history = [];
+    state.compact = null;
     $('title').textContent = 'Cuộc trò chuyện mới';
     showEmpty();
     renderConversations();
@@ -378,8 +405,10 @@
     meta.textContent = text;
   }
 
-  function addNotice(text) {
-    addMessage('notice', text);
+  // Dòng thông báo trong cuộc trò chuyện. Mặc định là báo lỗi (màu đỏ). kind = 'info' là tin báo bình thường.
+  function addNotice(text, kind) {
+    const el = addMessage('notice', text);
+    if (kind) el.classList.add(kind);
     scrollToBottom(true);
   }
 
@@ -427,6 +456,8 @@
     setSending(true);
     state.abort = new AbortController();
     const model = state.model;
+    const memoryOn = Claude.loadCfg().memory;
+    const conversationId = state.conversationId;   // cuộc trò chuyện đang mở thì không cần tra lại
 
     let answer = '';
     let status = 'Đang suy nghĩ…';
@@ -443,17 +474,67 @@
 
     let result = null;
     let failure = null;
-    try {
-      result = await Claude.send({
+    let compacted = null;   // lượt này có tóm gọn thì ghi lại đã tốn bao nhiêu token: { inputTokens, outputTokens }
+
+    // Gửi câu hỏi kèm phần còn gửi nguyên văn của cuộc trò chuyện.
+    const ask = async () => {
+      const parts = [];
+      // Trí nhớ: ghi chú về người dùng và mục lục các cuộc trò chuyện khác.
+      if (memoryOn) parts.push(await Memory.context(conversationId));
+      // Nếu phần đầu cuộc trò chuyện này đã được tóm gọn thì gửi bản tóm tắt thay cho nó.
+      const early = Compact.context(state.history, state.compact, conversationId, memoryOn);
+      if (early) parts.push(early);
+      const sent = Compact.view(state.history, state.compact);
+      return Claude.send({
         model,
-        history: state.history,
+        history: sent.history,
         text,
-        attachments,
+        attachments: sent.lead.concat(attachments),
         web: state.web,
+        context: parts.join('\n\n'),
+        // Trao cho Claude công cụ đọc lại cuộc trò chuyện cũ và ghi nhớ, nếu người dùng đang bật trí nhớ.
+        tools: memoryOn ? Memory.TOOLS : null,
+        runTool: (name, input) => Memory.run(name, input, conversationId),
+        describeTool: Memory.describe,
         signal: state.abort.signal,
         onDelta: (piece) => { answer += piece; status = ''; draw(); },
         onStatus: (s) => { status = s; draw(); },
       });
+    };
+    /* Tóm gọn phần cũ của cuộc trò chuyện. Trả về false nếu không còn gì để tóm gọn.
+       why: 'due' (đã gần đầy), 'forced' (lượt trước bị đầy giữa chừng), 'rejected' (máy chủ vừa chê nặng, lỗi là error). */
+    const squeeze = async (why, error) => {
+      if (conversationId == null) return false;
+      const done = await Compact.run({
+        conversationId, history: state.history, compact: state.compact, model, text, attachments,
+        why, error, again: !!compacted,
+        signal: state.abort.signal,
+        onStatus: (s) => { status = s; draw(); },
+      });
+      if (!done) return false;
+      compacted = {
+        inputTokens: ((compacted && compacted.inputTokens) || 0) + done.inputTokens,
+        outputTokens: ((compacted && compacted.outputTokens) || 0) + done.outputTokens,
+      };
+      state.compact = done.compact;
+      status = 'Đang suy nghĩ…';
+      draw();
+      return true;
+    };
+
+    try {
+      // Chỉ tóm gọn khi cuộc trò chuyện đã nặng gần tới trần của Claude, hoặc khi lượt trước bị đầy giữa chừng.
+      const forced = conversationId != null && state.compactNext === conversationId;
+      if (forced) state.compactNext = null;
+      if (forced || Compact.need(state.history, state.compact, text, attachments)) await squeeze(forced ? 'forced' : 'due');
+      try {
+        result = await ask();
+      } catch (err) {
+        // Máy chủ chê nặng ngay từ đầu: tóm gọn rồi gửi lại đúng một lần. Không còn gì để tóm gọn thì báo lỗi ban đầu.
+        const tooBig = err && ['long', 'large', 'media'].includes(err.code) && !err.partial;
+        if (!tooBig || !(await squeeze('rejected', err))) throw err;
+        result = await ask();
+      }
       answer = result.text;
     } catch (err) {
       failure = err;
@@ -473,8 +554,15 @@
         : { content: answer, model, stopped: true };
       if (result && result.searches) record.searches = result.searches;
       if (result && result.sources.length) record.sources = result.sources;
+      // Ghi lại cuộc trò chuyện đang nặng bao nhiêu, để lượt sau biết đã tới lúc tóm gọn chưa.
+      if (result && result.contextTokens) record.contextTokens = result.contextTokens;
+      const uses = (result && result.toolUses) || [];
+      const recalls = uses.filter((name) => Memory.kind(name) === 'recall').length;
+      const noted = uses.filter((name) => Memory.kind(name) === 'note').length;
+      if (recalls) record.recalls = recalls;
+      if (noted) record.noted = noted;
       setSources(el, record.sources);
-      setMeta(el, result ? metaText(result.model, result.inputTokens, result.outputTokens, result.searches) : 'Đã dừng');
+      setMeta(el, result ? metaText(result.model, result.inputTokens, result.outputTokens, result.searches, recalls, noted) : 'Đã dừng');
 
       // Lưu cả câu hỏi và câu trả lời (kể cả dở dang) vào máy.
       const firstLine = (text || (attachments[0] && attachments[0].name) || 'Cuộc trò chuyện').split('\n', 1)[0].trim();
@@ -485,6 +573,8 @@
         await loadConversations();
         const current = state.conversations.find((c) => c.id === state.conversationId);
         if (current) $('title').textContent = current.title;
+        // Vừa tóm gọn xong thì vẽ lại, để vạch ngăn nằm đúng chỗ.
+        if (compacted) renderHistory();
       } catch {
         addNotice('Không lưu được cuộc trò chuyện vào máy. Có thể máy hết chỗ trống, hoặc trình duyệt đang chặn lưu trữ (ví dụ chế độ duyệt riêng tư).');
       }
@@ -496,16 +586,40 @@
       resizeInput();
       state.pending = pending.concat(state.pending);
       renderPending();
+      // Đã tóm gọn xong nhưng chưa có câu trả lời: vẫn vẽ lại để vạch ngăn hiện ra.
+      if (compacted) renderHistory();
       if (!$('messages').children.length) showEmpty();
     }
 
-    if (failure && !stopped) {
+    if (compacted) {
+      const spent = Claude.cost(model, compacted.inputTokens, compacted.outputTokens, 0);
+      addNotice('Cuộc trò chuyện đã dài nên app vừa tóm gọn phần cũ để chat tiếp được. Bạn vẫn xem được toàn bộ ở phía trên.'
+        + (spent != null ? ' Việc tóm gọn tốn khoảng $' + (spent < 0.01 ? spent.toFixed(4) : spent.toFixed(2)) + '.' : ''), 'info');
+    }
+
+    if (result && result.webError) {
+      // Key này chưa dùng được tìm web. Tắt nút Web để các câu sau không phải thử lại vô ích.
+      state.web = false;
+      Claude.saveCfg({ web: false });
+      renderWeb();
+      addNotice('Key này chưa dùng được tìm web, nên Claude đã trả lời không có web và app đã tắt nút Web. Máy chủ báo: ' + result.webError);
+    }
+
+    if (failure && failure.code === 'long' && answer && state.conversationId != null) {
+      // Đầy giữa lúc Claude đang tra cứu (kết quả tra cứu làm tràn sức đọc). Lượt hỏi tới app sẽ tóm gọn phần cũ trước.
+      state.compactNext = state.conversationId;
+      addNotice('Cuộc trò chuyện đã đầy giữa lúc Claude đang làm việc, nên câu trả lời còn dở. Hãy nhắn "tiếp tục": app sẽ tóm gọn phần cũ rồi làm tiếp.');
+    } else if (failure && !stopped) {
       addNotice(failure instanceof Claude.ChatError ? failure.message : 'Có lỗi không mong muốn. Hãy thử lại.');
       if (failure.code === 'key' || failure.code === 'nokey') openSettings();
     } else if (result && !answer) {
       addNotice('Claude không trả lời gì. Hãy thử hỏi lại.');
     } else if (result && result.stopReason === 'refusal') {
       addNotice('Claude đã từ chối yêu cầu này.');
+    } else if (result && result.stopReason === 'model_context_window_exceeded') {
+      // Đầy giữa lúc đang trả lời. Lượt hỏi tới app sẽ tóm gọn phần cũ trước.
+      state.compactNext = state.conversationId;
+      addNotice('Cuộc trò chuyện đã đầy sức đọc của Claude nên câu trả lời bị cắt. Hãy nhắn "tiếp tục": app sẽ tóm gọn phần cũ rồi trả lời tiếp.');
     } else if (result && result.stopReason === 'max_tokens') {
       addNotice('Câu trả lời bị cắt vì quá dài. Hãy nhắn "tiếp tục".');
     } else if (result && result.stopReason === 'pause_turn') {
@@ -606,6 +720,11 @@
     renderKeyStatus();
     const cfg = Claude.loadCfg();
     $('effort').value = cfg.effort;
+    $('memory').checked = cfg.memory;
+    $('notes-input').value = '';
+    $('notes-error').hidden = true;
+    renderNotes();
+    renderMemoryStats();
     $('system-input').value = cfg.system;
     $('system-saved').hidden = true;
     $('settings').hidden = false;
@@ -615,6 +734,68 @@
   function closeSettings() {
     $('key-input').value = '';
     $('settings').hidden = true;
+  }
+
+  // ---------- Cài đặt: trí nhớ ----------
+
+  // Danh sách những điều Claude đang nhớ về người dùng. Người dùng xem, thêm và xóa được.
+  function renderNotes() {
+    const notes = Memory.loadNotes();
+    $('notes-count').textContent = notes.length
+      ? 'Claude đang nhớ ' + notes.length + ' điều về bạn:'
+      : 'Claude chưa ghi nhớ điều gì về bạn. Trong lúc chat, cứ nói "nhớ giúp tôi rằng…", hoặc tự thêm ở ô dưới.';
+    const box = $('notes-list');
+    box.textContent = '';
+    for (const n of notes) {
+      const li = document.createElement('li');
+      const text = document.createElement('span');
+      text.className = 'note-text';
+      text.textContent = n.text;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Xóa ghi chú: ' + n.text.slice(0, 60));
+      remove.addEventListener('click', () => { Memory.removeNote(n.id); renderNotes(); });
+      li.append(text, remove);
+      box.append(li);
+    }
+    box.hidden = !notes.length;
+    $('notes-clear').hidden = !notes.length;
+  }
+
+  // Cho biết mục lục đã sẵn sàng tới đâu, và lỗi gần nhất nếu việc tóm tắt không chạy được.
+  async function renderMemoryStats() {
+    const el = $('memory-stats');
+    try {
+      const s = await Memory.stats();
+      let text = s.total
+        ? 'Mục lục: đã tóm tắt ' + s.ready + ' trên ' + s.total + ' cuộc trò chuyện' + (s.working ? ', đang làm tiếp.' : '.')
+        : 'Mục lục: chưa có cuộc trò chuyện nào.';
+      if (s.lastError) text += ' Lần tóm tắt gần nhất bị lỗi: ' + s.lastError;
+      el.textContent = text;
+    } catch {
+      el.textContent = '';
+    }
+  }
+
+  function addNote(e) {
+    e.preventDefault();
+    const error = $('notes-error');
+    const result = Memory.addNote($('notes-input').value);
+    if (!result.ok) {
+      error.textContent = result.message;
+      error.hidden = false;
+      return;
+    }
+    error.hidden = true;
+    $('notes-input').value = '';
+    renderNotes();
+  }
+
+  function clearNotes() {
+    if (!confirm('Xóa MỌI ghi chú Claude đang nhớ về bạn? Không khôi phục được.')) return;
+    Memory.clearNotes();
+    renderNotes();
   }
 
   function saveKey(e) {
@@ -650,6 +831,7 @@
     await Store.clearAll();
     state.conversationId = null;
     state.history = [];
+    state.compact = null;
     $('title').textContent = 'Cuộc trò chuyện mới';
     await loadConversations();
     showEmpty();
@@ -679,6 +861,13 @@
   $('key-form').addEventListener('submit', saveKey);
   $('key-delete').addEventListener('click', deleteKey);
   $('effort').addEventListener('change', (e) => Claude.saveCfg({ effort: e.target.value }));
+  $('memory').addEventListener('change', (e) => {
+    Claude.saveCfg({ memory: e.target.checked });
+    if (e.target.checked) Memory.catchUp();
+  });
+  $('notes-form').addEventListener('submit', addNote);
+  $('notes-input').addEventListener('input', () => { $('notes-error').hidden = true; });
+  $('notes-clear').addEventListener('click', clearNotes);
   $('system-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const saved = $('system-saved');
@@ -739,6 +928,20 @@
       addNotice('Trình duyệt không cho lưu trữ, nên các cuộc trò chuyện sẽ không được giữ lại.');
     }
     if (!isTouch()) $('input').focus();
+
+    // Trí nhớ: khi một cuộc trò chuyện vừa được tóm tắt và đặt lại tiêu đề thì vẽ lại danh sách.
+    Memory.onChange = async (id) => {
+      try { await loadConversations(); } catch { return; }
+      const changed = state.conversations.find((c) => c.id === id);
+      if (changed && id === state.conversationId) $('title').textContent = changed.title;
+      if (!$('settings').hidden) renderMemoryStats();
+    };
+    // Tóm tắt ngầm những cuộc trò chuyện còn thiếu tóm tắt. Chờ một chút để không tranh với việc mở app.
+    setTimeout(() => Memory.catchUp(), 2500);
+    // Người dùng chuyển sang app khác: tranh thủ tóm tắt cuộc đang mở.
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && !state.sending) Memory.touch(state.conversationId);
+    });
 
     // Cất các file của app vào máy để mở được khi mạng chậm hoặc mất mạng.
     if ('serviceWorker' in navigator && location.protocol === 'https:') {

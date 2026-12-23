@@ -406,3 +406,25 @@ input { width: 100%; padding: .65rem .8rem; min-height: 44px; }
     padding-bottom: calc(1.25rem + env(safe-area-inset-bottom));
   }
 }
+
+/* Ô đánh dấu bật tắt trong Cài đặt. */
+.group label.check { display: flex; align-items: center; gap: .6rem; font-weight: 600; cursor: pointer; min-height: 44px; margin: 0; }
+.group label.check input { width: 22px; height: 22px; min-height: 0; padding: 0; flex: none; accent-color: var(--accent); }
+
+/* Mục Trí nhớ trong Cài đặt: danh sách những điều Claude nhớ về người dùng. */
+.group .notes-count { margin: .3rem 0 .5rem; font-size: .9rem; font-weight: 600; }
+.note-list { list-style: none; margin: 0 0 .9rem; padding: 0; display: grid; gap: .4rem; }
+.note-list li { display: flex; align-items: flex-start; gap: .4rem; padding: .5rem .35rem .5rem .75rem; border: 1px solid var(--border); border-radius: 10px; font-size: .95rem; line-height: 1.45; }
+.note-list .note-text { flex: 1; min-width: 0; overflow-wrap: anywhere; padding-top: .35rem; }
+.note-list button { flex: none; width: 40px; height: 40px; border: none; background: none; color: var(--muted); font-size: 1.25rem; border-radius: 8px; cursor: pointer; }
+.note-list button:hover { background: var(--surface-2); color: var(--text); }
+.group #notes-input { min-height: 64px; }
+
+/* Vạch ngăn trong cuộc trò chuyện: phía trên đã được tóm gọn. */
+.msg.divider { align-self: stretch; max-width: none; }
+.msg.divider .bubble {
+  display: flex; align-items: center; gap: .75rem; text-align: center;
+  background: none; border: none; padding: .2rem 0; color: var(--muted); font-size: .85rem;
+}
+.msg.divider .bubble::before, .msg.divider .bubble::after { content: ""; flex: 1; min-width: 1.5rem; border-top: 1px dashed var(--border); }
+.msg.notice.info .bubble { color: var(--muted); background: var(--surface-2); }

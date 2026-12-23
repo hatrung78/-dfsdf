@@ -122,18 +122,41 @@
       </section>
 
       <section class="group">
+        <h3>Trí nhớ</h3>
+        <label class="check" for="memory">
+          <input id="memory" type="checkbox">
+          <span>Cho Claude nhớ giữa các cuộc trò chuyện</span>
+        </label>
+        <p class="muted small-gap">Claude không tự nhớ gì. Khi bật, mỗi lần bạn hỏi, app đưa kèm cho Claude các ghi chú bên dưới và mục lục các cuộc trò chuyện trước. Cần chi tiết thì Claude tự đọc lại cuộc trò chuyện cũ. Để có mục lục, app nhờ model Haiku 5.5 (rẻ nhất) tóm tắt từng cuộc trò chuyện. Mọi thứ lưu trong máy này.</p>
+        <p id="memory-stats" class="muted small-gap"></p>
+
+        <p id="notes-count" class="notes-count"></p>
+        <ul id="notes-list" class="note-list" hidden></ul>
+        <form id="notes-form">
+          <label for="notes-input">Thêm một điều để Claude nhớ</label>
+          <textarea id="notes-input" rows="2" placeholder="Ví dụ: Tôi đang học lập trình web, hãy giải thích từng bước."></textarea>
+          <p id="notes-error" class="error" role="alert" hidden></p>
+          <div class="row">
+            <button class="btn" type="submit">Thêm ghi chú</button>
+            <button id="notes-clear" class="btn danger" type="button" hidden>Xóa mọi ghi chú</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="group">
         <h3>Đính kèm và tìm web</h3>
         <ul class="notes first">
           <li><strong>Ảnh, PDF, Word, Excel, file chữ:</strong> Claude đọc được. File Word và Excel chỉ lấy phần chữ và số.</li>
           <li><strong>Video:</strong> Claude không xem được video. App cắt ra vài khung hình để gửi, và không có tiếng.</li>
-          <li><strong>Nút Web:</strong> bật lên thì Claude được tìm trên mạng và đọc trang web. Mỗi lượt tìm tốn thêm khoảng 1 xu đô, cộng tiền đọc kết quả.</li>
+          <li><strong>Nút Web:</strong> bật sẵn. Khi bật, Claude tự tìm trên mạng và đọc trang web lúc cần. Mỗi lượt tìm tốn thêm khoảng 1 xu đô, cộng tiền đọc kết quả.</li>
           <li>Ảnh và file được gửi lại ở mỗi lượt hỏi trong cùng cuộc trò chuyện, nên cuộc trò chuyện có nhiều file sẽ tốn hơn.</li>
+          <li><strong>Cuộc trò chuyện rất dài:</strong> chỉ khi gần đầy sức đọc của Claude, app mới tự tóm gọn phần cũ để bạn chat tiếp. Màn hình vẫn hiện đủ mọi tin nhắn.</li>
         </ul>
       </section>
 
       <section class="group">
         <h3>Dữ liệu trong máy này</h3>
-        <p class="muted">Các cuộc trò chuyện, kể cả ảnh và file đã gửi, lưu ngay trong trình duyệt của máy này. Máy khác không thấy. Xóa dữ liệu trang web trong trình duyệt là mất.</p>
+        <p class="muted">Các cuộc trò chuyện, kể cả ảnh và file đã gửi, lưu ngay trong trình duyệt của máy này. Máy khác không thấy. Xóa dữ liệu trang web trong trình duyệt là mất. Nút dưới đây không xóa các ghi chú ở mục Trí nhớ.</p>
         <button id="wipe" class="btn danger" type="button">Xóa mọi cuộc trò chuyện</button>
       </section>
 
@@ -143,6 +166,8 @@
 
   <script src="store.js"></script>
   <script src="files.js"></script>
+  <script src="memory.js"></script>
+  <script src="compact.js"></script>
   <script src="claude.js"></script>
   <script src="app.js"></script>
 </body>

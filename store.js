@@ -55,6 +55,32 @@
     return all.sort((a, b) => a.id - b.id);
   }
 
+  /** Xem lần lượt từng tin nhắn của mọi cuộc trò chuyện, gọi fn cho mỗi cái. Dùng cho việc tìm trong lịch sử.
+      Đi từng cái một chứ không nạp hết cùng lúc, vì tin nhắn có thể kèm ảnh và file rất nặng. */
+  async function eachMessage(fn) {
+    const db = await open();
+    await new Promise((resolve, reject) => {
+      const req = db.transaction('messages').objectStore('messages').openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return resolve();
+        try { fn(cursor.value); } catch (e) { return reject(e); }
+        cursor.continue();
+      };
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  /** Sửa vài mục của một cuộc trò chuyện (ví dụ thêm bản tóm tắt), giữ nguyên các mục khác. Cuộc trò chuyện đã bị xóa thì bỏ qua. */
+  async function patchConversation(id, patch) {
+    const db = await open();
+    const tx = db.transaction('conversations', 'readwrite');
+    const conversations = tx.objectStore('conversations');
+    const current = await wait(conversations.get(id));
+    if (current) conversations.put(Object.assign(current, patch));
+    await done(tx);
+  }
+
   /** Lưu một lượt hỏi đáp (user: câu hỏi kèm đính kèm, assistant: câu trả lời). Chưa có cuộc trò chuyện (conversationId = null) thì tạo mới. Trả về mã cuộc trò chuyện. */
   async function saveTurn(conversationId, title, model, user, assistant) {
     const db = await open();
@@ -98,5 +124,5 @@
     await done(tx);
   }
 
-  root.Store = { listConversations, getConversation, getMessages, saveTurn, deleteConversation, clearAll };
+  root.Store = { listConversations, getConversation, getMessages, eachMessage, patchConversation, saveTurn, deleteConversation, clearAll };
 })(window);
