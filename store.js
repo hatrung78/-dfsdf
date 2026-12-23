@@ -55,8 +55,8 @@
     return all.sort((a, b) => a.id - b.id);
   }
 
-  /** Lưu một lượt hỏi đáp. Chưa có cuộc trò chuyện (conversationId = null) thì tạo mới. Trả về mã cuộc trò chuyện. */
-  async function saveTurn(conversationId, title, model, userText, assistant) {
+  /** Lưu một lượt hỏi đáp (user: câu hỏi kèm đính kèm, assistant: câu trả lời). Chưa có cuộc trò chuyện (conversationId = null) thì tạo mới. Trả về mã cuộc trò chuyện. */
+  async function saveTurn(conversationId, title, model, user, assistant) {
     const db = await open();
     const tx = db.transaction(['conversations', 'messages'], 'readwrite');
     const conversations = tx.objectStore('conversations');
@@ -71,7 +71,10 @@
       if (current) await wait(conversations.put(Object.assign(current, { model, updatedAt: now })));
     }
 
-    messages.add({ conversationId: id, role: 'user', content: userText, createdAt: now });
+    // user: { content, attachments }. Ảnh và file đính kèm được lưu cùng tin nhắn, vì lượt hỏi sau phải gửi lại chúng.
+    const userRecord = { conversationId: id, role: 'user', content: user.content, createdAt: now };
+    if (user.attachments && user.attachments.length) userRecord.attachments = user.attachments;
+    messages.add(userRecord);
     messages.add(Object.assign({ conversationId: id, role: 'assistant', createdAt: now }, assistant));
     await done(tx);
     return id;

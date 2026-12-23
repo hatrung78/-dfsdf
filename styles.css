@@ -249,7 +249,7 @@ input { width: 100%; padding: .65rem .8rem; min-height: 44px; }
 
 /* ---------- Ô soạn tin ---------- */
 .composer {
-  display: flex; align-items: flex-end; gap: .5rem;
+  display: flex; flex-direction: column; gap: .5rem;
   padding: .7rem max(1rem, calc((100% - 780px) / 2));
   padding-bottom: calc(.7rem + env(safe-area-inset-bottom));
   border-top: 1px solid var(--border);
@@ -263,6 +263,58 @@ input { width: 100%; padding: .65rem .8rem; min-height: 44px; }
   line-height: 1.45;
   border-radius: 12px;
 }
+.composer-row { display: flex; align-items: flex-end; gap: .4rem; min-width: 0; }
+
+/* Nút đính kèm và nút Web cạnh ô nhập. */
+.tool-btn {
+  font: inherit; font-size: .9rem; font-weight: 600;
+  flex: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: .3rem;
+  min-width: 44px; height: 44px; padding: 0 .55rem;
+  border: 1px solid transparent; border-radius: 12px;
+  background: none; color: var(--muted); cursor: pointer;
+}
+.tool-btn:hover { background: var(--surface-2); color: var(--text); }
+.tool-btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.tool-btn:disabled { opacity: .5; cursor: default; }
+
+/* Các file đang chờ gửi, và các file đã gửi nằm trong tin nhắn. */
+.attachments { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chip {
+  display: inline-flex; align-items: center; gap: .45rem;
+  max-width: 100%;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: .25rem .3rem .25rem .3rem;
+  font-size: .85rem;
+}
+.chip img { width: 36px; height: 36px; object-fit: cover; border-radius: 6px; flex: none; }
+.chip .chip-icon {
+  width: 36px; height: 36px; border-radius: 6px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--surface-2); color: var(--muted); font-size: .68rem; font-weight: 700;
+}
+.chip .chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 14rem; padding-right: .35rem; }
+.chip.busy { color: var(--muted); }
+.chip.bad { color: var(--error); border-color: var(--error); white-space: normal; }
+.chip.bad .chip-name { white-space: normal; max-width: 22rem; }
+.chip-remove {
+  border: none; background: none; color: var(--muted); cursor: pointer;
+  width: 32px; height: 32px; border-radius: 8px; font-size: 1.05rem; line-height: 1; flex: none;
+}
+.chip-remove:hover { color: var(--error); background: var(--error-bg); }
+
+.msg-files { display: flex; flex-wrap: wrap; gap: .4rem; justify-content: flex-end; max-width: min(85%, 620px); }
+.msg-files .thumb {
+  width: 120px; height: 120px; object-fit: cover;
+  border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2);
+}
+
+/* Danh sách nguồn dưới câu trả lời có tìm web. */
+.sources { font-size: .85rem; color: var(--muted); }
+.sources summary { cursor: pointer; padding: .2rem 0; }
+.sources ol { margin: .3rem 0 0; padding-left: 1.4em; }
+.sources li { margin: .25em 0; overflow-wrap: anywhere; }
+.sources a { color: var(--accent); }
 
 /* ---------- Điện thoại: thanh bên trượt ra từ trái ---------- */
 @media (max-width: 800px) {
@@ -280,8 +332,13 @@ input { width: 100%; padding: .65rem .8rem; min-height: 44px; }
   .sidebar.open { transform: none; }
   .topbar { padding-left: .4rem; }
   .messages { padding-left: .9rem; padding-right: .9rem; }
-  .composer { padding-left: .7rem; padding-right: .7rem; }
-  .msg.user .bubble { max-width: 90%; }
+  .composer { padding-left: .5rem; padding-right: .5rem; }
+  .composer-row { gap: .2rem; }
+  .composer-row .btn { padding-left: .8rem; padding-right: .8rem; }
+  /* Trên điện thoại nút Web chỉ còn hình quả địa cầu cho đỡ chật. */
+  #web span { display: none; }
+  .msg.user .bubble, .msg-files { max-width: 90%; }
+  .msg-files .thumb { width: 96px; height: 96px; }
 }
 @media (max-width: 800px) and (prefers-reduced-motion: reduce) {
   .sidebar { transition: none; }
@@ -334,7 +391,12 @@ input { width: 100%; padding: .65rem .8rem; min-height: 44px; }
 .notes { margin: 1rem 0 0; padding-left: 1.2em; color: var(--muted); font-size: .92rem; }
 .notes li { margin: .35em 0; }
 .notes strong { color: var(--text); font-weight: 600; }
+.notes.first { margin-top: 0; }
 #build { margin: 1.1rem 0 0; }
+.group select { width: 100%; padding: .55rem .7rem; min-height: 44px; }
+.group textarea { width: 100%; padding: .65rem .8rem; resize: vertical; min-height: 96px; line-height: 1.45; display: block; }
+.group .small-gap { margin: .4rem 0 .9rem; font-size: .9rem; }
+.group form .small-gap { margin-bottom: 0; }
 
 @media (max-width: 800px) {
   .overlay { padding: 0; place-items: end stretch; }

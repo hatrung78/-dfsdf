@@ -1,13 +1,15 @@
 /* Giao diện của app chat.
-   File này vẽ màn hình và nối các nút bấm. Việc lưu trữ nằm ở store.js, việc gọi Claude nằm ở claude.js. */
+   File này vẽ màn hình và nối các nút bấm. Việc lưu trữ nằm ở store.js, việc đọc file đính kèm nằm ở files.js,
+   việc gọi Claude nằm ở claude.js. */
 (function () {
   'use strict';
 
   // Số phiên bản. Sửa app thì tăng số này và tăng cả CACHE trong sw.js cho khớp.
-  const BUILD = '1';
+  const BUILD = '2';
 
   const Store = window.Store;
   const Claude = window.Claude;
+  const Files = window.Files;
   const $ = (id) => document.getElementById(id);
   const isTouch = () => matchMedia('(pointer: coarse)').matches;
 
@@ -140,18 +142,23 @@
     history: [],          // các tin nhắn của cuộc trò chuyện đang mở, gửi kèm mỗi lần hỏi
     sending: false,
     abort: null,
+    web: Claude.loadCfg().web,
+    // Các file đang chờ gửi. Mỗi cái: { id, name, status: 'busy' | 'ok' | 'bad', att, error }.
+    pending: [],
+    nextFileId: 1,
   };
 
   const fmtInt = new Intl.NumberFormat('vi-VN');
 
-  function metaText(modelId, inputTokens, outputTokens) {
+  function metaText(modelId, inputTokens, outputTokens, searches) {
     const m = Claude.modelOf(modelId);
     // Máy chủ có thể trả lời bằng model dự phòng, khi đó hiện đúng mã nó báo về.
     const parts = [m ? m.name : String(modelId || '').replace(/^claude-/, '')];
     if (inputTokens != null && outputTokens != null) {
       parts.push(fmtInt.format(inputTokens) + ' token vào');
       parts.push(fmtInt.format(outputTokens) + ' token ra');
-      const cost = Claude.cost(modelId, inputTokens, outputTokens);
+      if (searches) parts.push(searches + ' lượt tìm web');
+      const cost = Claude.cost(modelId, inputTokens, outputTokens, searches);
       // Ước tính theo giá niêm yết. Số thật thường thấp hơn nhờ bộ nhớ đệm.
       if (cost != null) parts.push(cost < 0.0001 ? 'dưới $0.0001' : 'tối đa khoảng $' + (cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)));
     }
@@ -211,8 +218,11 @@
 
     $('messages').textContent = '';
     for (const m of state.history) {
-      const el = addMessage(m.role, m.content);
-      if (m.role === 'assistant') setMeta(el, m.stopped ? 'Đã dừng' : metaText(m.model, m.inputTokens, m.outputTokens));
+      const el = addMessage(m.role, m.content, m.attachments);
+      if (m.role === 'assistant') {
+        setSources(el, m.sources);
+        setMeta(el, m.stopped ? 'Đã dừng' : metaText(m.model, m.inputTokens, m.outputTokens, m.searches));
+      }
     }
     renderConversations();
     scrollToBottom(true);
@@ -284,19 +294,82 @@
     setModel(state.model);
   }
 
-  function addMessage(role, text) {
+  // Ô nhỏ đại diện cho một file: ảnh thu nhỏ, hoặc ô chữ ghi loại file.
+  function fileBadge(a) {
+    if (a.kind === 'image' || a.kind === 'video') {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.src = 'data:image/jpeg;base64,' + (a.kind === 'image' ? a.data : a.frames[0].data);
+      return img;
+    }
+    const icon = document.createElement('span');
+    icon.className = 'chip-icon';
+    icon.textContent = a.kind === 'pdf' ? 'PDF' : ((/\.([a-z0-9]{1,4})$/i.exec(a.name) || [, 'FILE'])[1]).toUpperCase();
+    return icon;
+  }
+
+  function addMessage(role, text, attachments) {
     const empty = $('empty');
     if (empty) empty.remove();
 
     const el = document.createElement('div');
     el.className = 'msg ' + role;
-    const bubble = document.createElement('div');
-    bubble.className = 'bubble';
-    if (role === 'assistant') bubble.innerHTML = renderMarkdown(text);
-    else bubble.textContent = text;
-    el.append(bubble);
+
+    if (attachments && attachments.length) {
+      const files = document.createElement('div');
+      files.className = 'msg-files';
+      for (const a of attachments) {
+        if (a.kind === 'image') {
+          const img = fileBadge(a);
+          img.className = 'thumb';
+          img.alt = 'Ảnh đính kèm: ' + a.name;
+          files.append(img);
+        } else {
+          const chip = document.createElement('span');
+          chip.className = 'chip';
+          const name = document.createElement('span');
+          name.className = 'chip-name';
+          name.textContent = Files.label(a);
+          chip.append(fileBadge(a), name);
+          files.append(chip);
+        }
+      }
+      el.append(files);
+    }
+
+    // Tin nhắn chỉ có file, không có chữ, thì không cần bong bóng chữ.
+    if (text || role !== 'user') {
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble';
+      if (role === 'assistant') bubble.innerHTML = renderMarkdown(text);
+      else bubble.textContent = text;
+      el.append(bubble);
+    }
     $('messages').append(el);
     return el;
+  }
+
+  // Danh sách các trang web Claude đã dùng để trả lời. Chỉ nhận địa chỉ http/https.
+  function setSources(el, sources) {
+    const list = (sources || []).filter((s) => /^https?:\/\//i.test(s.url));
+    if (!list.length) return;
+    const box = document.createElement('details');
+    box.className = 'sources';
+    const summary = document.createElement('summary');
+    summary.textContent = 'Nguồn (' + list.length + ')';
+    const ol = document.createElement('ol');
+    for (const s of list) {
+      const li = document.createElement('li');
+      const a = document.createElement('a');
+      a.href = s.url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = s.title || s.url;
+      li.append(a);
+      ol.append(li);
+    }
+    box.append(summary, ol);
+    el.append(box);
   }
 
   function setMeta(el, text) {
@@ -324,20 +397,31 @@
     $('send').hidden = on;
     $('stop').hidden = !on;
     $('model').disabled = on;
+    $('attach').disabled = on;
+    $('web').disabled = on;
   }
+
+  // Dòng trạng thái có ba chấm nhảy: "Đang suy nghĩ…", "Đang tìm trên mạng: …".
+  const statusHtml = (text) => '<span class="thinking"><span class="dots"><i></i><i></i><i></i></span>' + escapeHtml(text) + '</span>';
 
   async function send() {
     const input = $('input');
     const text = input.value.trim();
-    if (!text || state.sending) return;
+    if (state.sending) return;
+    if (state.pending.some((p) => p.status === 'busy')) return;   // còn file đang đọc dở
+    const pending = state.pending.filter((p) => p.status === 'ok');
+    const attachments = pending.map((p) => p.att);
+    if (!text && !attachments.length) return;
     if (!Claude.loadCfg().key) return openSettings();
 
     input.value = '';
     resizeInput();
-    const userEl = addMessage('user', text);
+    state.pending = [];
+    renderPending();
+    const userEl = addMessage('user', text, attachments);
     const el = addMessage('assistant', '');
     const bubble = el.querySelector('.bubble');
-    bubble.innerHTML = '<span class="thinking"><span class="dots"><i></i><i></i><i></i></span>Đang suy nghĩ…</span>';
+    bubble.innerHTML = statusHtml('Đang suy nghĩ…');
     scrollToBottom(true);
 
     setSending(true);
@@ -345,13 +429,14 @@
     const model = state.model;
 
     let answer = '';
+    let status = 'Đang suy nghĩ…';
     let timer = null;
     // Vẽ lại tối đa khoảng 15 lần mỗi giây, để chữ tới nhanh cũng không làm trang giật.
     const draw = () => {
       if (timer) return;
       timer = setTimeout(() => {
         timer = null;
-        bubble.innerHTML = renderMarkdown(answer);
+        bubble.innerHTML = renderMarkdown(answer) + (status ? statusHtml(status) : '');
         scrollToBottom(false);
       }, 60);
     };
@@ -363,8 +448,11 @@
         model,
         history: state.history,
         text,
+        attachments,
+        web: state.web,
         signal: state.abort.signal,
-        onDelta: (piece) => { answer += piece; draw(); },
+        onDelta: (piece) => { answer += piece; status = ''; draw(); },
+        onStatus: (s) => { status = s; draw(); },
       });
       answer = result.text;
     } catch (err) {
@@ -383,40 +471,115 @@
       const record = result
         ? { content: answer, model: result.model, inputTokens: result.inputTokens, outputTokens: result.outputTokens }
         : { content: answer, model, stopped: true };
-      setMeta(el, result ? metaText(result.model, result.inputTokens, result.outputTokens) : 'Đã dừng');
+      if (result && result.searches) record.searches = result.searches;
+      if (result && result.sources.length) record.sources = result.sources;
+      setSources(el, record.sources);
+      setMeta(el, result ? metaText(result.model, result.inputTokens, result.outputTokens, result.searches) : 'Đã dừng');
 
       // Lưu cả câu hỏi và câu trả lời (kể cả dở dang) vào máy.
-      const firstLine = text.split('\n', 1)[0].trim();
+      const firstLine = (text || (attachments[0] && attachments[0].name) || 'Cuộc trò chuyện').split('\n', 1)[0].trim();
       const title = firstLine.length > 60 ? firstLine.slice(0, 60) + '…' : firstLine;
       try {
-        state.conversationId = await Store.saveTurn(state.conversationId, title, model, text, record);
+        state.conversationId = await Store.saveTurn(state.conversationId, title, model, { content: text, attachments }, record);
         state.history = await Store.getMessages(state.conversationId);
         await loadConversations();
         const current = state.conversations.find((c) => c.id === state.conversationId);
         if (current) $('title').textContent = current.title;
       } catch {
-        addNotice('Không lưu được cuộc trò chuyện vào máy. Có thể trình duyệt đang chặn lưu trữ (ví dụ chế độ duyệt riêng tư).');
+        addNotice('Không lưu được cuộc trò chuyện vào máy. Có thể máy hết chỗ trống, hoặc trình duyệt đang chặn lưu trữ (ví dụ chế độ duyệt riêng tư).');
       }
     } else {
-      // Không có chữ nào: bỏ hai bong bóng vừa thêm và trả câu hỏi về ô nhập để gửi lại cho tiện.
+      // Không có chữ nào: bỏ hai bong bóng vừa thêm, trả câu hỏi và file về ô nhập để gửi lại cho tiện.
       el.remove();
       userEl.remove();
       input.value = text;
       resizeInput();
+      state.pending = pending.concat(state.pending);
+      renderPending();
       if (!$('messages').children.length) showEmpty();
     }
 
     if (failure && !stopped) {
       addNotice(failure instanceof Claude.ChatError ? failure.message : 'Có lỗi không mong muốn. Hãy thử lại.');
       if (failure.code === 'key' || failure.code === 'nokey') openSettings();
+    } else if (result && !answer) {
+      addNotice('Claude không trả lời gì. Hãy thử hỏi lại.');
     } else if (result && result.stopReason === 'refusal') {
       addNotice('Claude đã từ chối yêu cầu này.');
     } else if (result && result.stopReason === 'max_tokens') {
       addNotice('Câu trả lời bị cắt vì quá dài. Hãy nhắn "tiếp tục".');
+    } else if (result && result.stopReason === 'pause_turn') {
+      addNotice('Claude tìm kiếm lâu quá nên chưa trả lời xong. Hãy nhắn "tiếp tục".');
     }
 
     scrollToBottom(true);
     if (!isTouch()) input.focus();
+  }
+
+  // ---------- Đính kèm file ----------
+
+  function renderPending() {
+    const box = $('attachments');
+    box.textContent = '';
+    box.hidden = !state.pending.length;
+    for (const p of state.pending) {
+      const chip = document.createElement('span');
+      chip.className = 'chip' + (p.status === 'busy' ? ' busy' : p.status === 'bad' ? ' bad' : '');
+      const name = document.createElement('span');
+      name.className = 'chip-name';
+      if (p.status === 'ok') {
+        chip.append(fileBadge(p.att));
+        name.textContent = Files.label(p.att);
+      } else {
+        const icon = document.createElement('span');
+        icon.className = 'chip-icon';
+        icon.textContent = p.status === 'busy' ? '…' : '!';
+        chip.append(icon);
+        name.textContent = p.status === 'busy' ? 'Đang đọc ' + p.name + '…' : p.name + ': ' + p.error;
+      }
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'chip-remove';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Bỏ file ' + p.name);
+      remove.addEventListener('click', () => {
+        state.pending = state.pending.filter((x) => x.id !== p.id);
+        renderPending();
+      });
+      chip.append(name, remove);
+      box.append(chip);
+    }
+    // Đang đọc file thì chưa cho gửi, kẻo gửi thiếu file.
+    $('send').disabled = state.pending.some((p) => p.status === 'busy');
+  }
+
+  async function addFiles(fileList) {
+    const files = Array.from(fileList || []);
+    for (const file of files) {
+      if (state.pending.length >= 20) { addNotice('Mỗi tin nhắn gửi tối đa 20 file.'); break; }
+      const item = { id: state.nextFileId++, name: file.name || 'file', status: 'busy' };
+      state.pending.push(item);
+      renderPending();
+      try {
+        item.att = await Files.read(file);
+        item.status = 'ok';
+      } catch (err) {
+        item.status = 'bad';
+        item.error = (err && err.message) || 'không đọc được';
+      }
+      // Người dùng có thể đã bỏ file này trong lúc chờ đọc.
+      renderPending();
+    }
+  }
+
+  // ---------- Nút Web ----------
+
+  function renderWeb() {
+    const btn = $('web');
+    btn.setAttribute('aria-pressed', String(state.web));
+    const label = state.web ? 'Tìm web: đang bật. Bấm để tắt.' : 'Tìm web: đang tắt. Bấm để bật.';
+    btn.setAttribute('aria-label', label);
+    btn.title = label;
   }
 
   function resizeInput() {
@@ -441,8 +604,13 @@
     $('key-input').value = '';
     $('key-error').hidden = true;
     renderKeyStatus();
+    const cfg = Claude.loadCfg();
+    $('effort').value = cfg.effort;
+    $('system-input').value = cfg.system;
+    $('system-saved').hidden = true;
     $('settings').hidden = false;
-    if (!isTouch()) $('key-input').focus();
+    // Chưa có key thì đưa con trỏ vào ô nhập key luôn.
+    if (!isTouch() && !cfg.key) $('key-input').focus();
   }
   function closeSettings() {
     $('key-input').value = '';
@@ -510,6 +678,33 @@
   $('settings').addEventListener('click', (e) => { if (e.target === $('settings')) closeSettings(); });
   $('key-form').addEventListener('submit', saveKey);
   $('key-delete').addEventListener('click', deleteKey);
+  $('effort').addEventListener('change', (e) => Claude.saveCfg({ effort: e.target.value }));
+  $('system-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const saved = $('system-saved');
+    saved.textContent = Claude.saveCfg({ system: $('system-input').value.trim() }) ? 'Đã lưu.' : 'Không lưu được vào máy.';
+    saved.hidden = false;
+  });
+  $('system-input').addEventListener('input', () => { $('system-saved').hidden = true; });
+
+  $('attach').addEventListener('click', () => $('file-input').click());
+  $('file-input').addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';   // để chọn lại đúng file đó lần nữa vẫn được
+    addFiles(files);
+  });
+  // Dán ảnh chụp màn hình thẳng vào ô nhập (Ctrl + V).
+  $('input').addEventListener('paste', (e) => {
+    const files = Array.from((e.clipboardData && e.clipboardData.files) || []);
+    if (!files.length) return;
+    e.preventDefault();
+    addFiles(files);
+  });
+  $('web').addEventListener('click', () => {
+    state.web = !state.web;
+    Claude.saveCfg({ web: state.web });
+    renderWeb();
+  });
   $('wipe').addEventListener('click', wipe);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
@@ -526,6 +721,15 @@
       opt.textContent = m.name;
       select.append(opt);
     }
+    const effort = $('effort');
+    for (const e of Claude.EFFORTS) {
+      const opt = document.createElement('option');
+      opt.value = e.id;
+      opt.textContent = e.name;
+      effort.append(opt);
+    }
+    $('system-input').placeholder = Claude.DEFAULT_SYSTEM;
+    renderWeb();
     $('build').textContent = 'Bản ' + BUILD;
     renderKeyStatus();
     showEmpty();

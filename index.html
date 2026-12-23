@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <!-- Trang này giữ API key, nên chỉ cho chạy mã của chính app và chỉ cho gửi dữ liệu tới api.anthropic.com. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.anthropic.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; connect-src 'self' https://api.anthropic.com; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <!-- Dặn Google và các máy tìm kiếm đừng đưa trang này vào kết quả. -->
   <meta name="robots" content="noindex, nofollow">
@@ -52,14 +52,26 @@
       <div id="messages" class="messages" aria-live="polite"></div>
 
       <form id="composer" class="composer">
-        <textarea id="input" rows="1" placeholder="Nhập tin nhắn…" aria-label="Tin nhắn"></textarea>
-        <button id="send" class="btn primary" type="submit">Gửi</button>
-        <button id="stop" class="btn" type="button" hidden>Dừng</button>
+        <!-- Các file đang chờ gửi hiện ở đây. -->
+        <div id="attachments" class="attachments" hidden></div>
+        <div class="composer-row">
+          <button id="attach" class="tool-btn" type="button" aria-label="Đính kèm ảnh, video hoặc file" title="Đính kèm ảnh, video hoặc file">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.5 3.5 0 0 1 5 5l-8.5 8.4a2 2 0 0 1-2.8-2.8l7.7-7.7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <input id="file-input" type="file" multiple hidden>
+          <button id="web" class="tool-btn" type="button" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.9 5.2 3.9 8.5s-1.3 6.1-3.9 8.5c-2.6-2.4-3.9-5.2-3.9-8.5s1.3-6.1 3.9-8.5z"/></g></svg>
+            <span>Web</span>
+          </button>
+          <textarea id="input" rows="1" placeholder="Nhập tin nhắn…" aria-label="Tin nhắn"></textarea>
+          <button id="send" class="btn primary" type="submit">Gửi</button>
+          <button id="stop" class="btn" type="button" hidden>Dừng</button>
+        </div>
       </form>
     </section>
   </div>
 
-  <!-- Màn hình Cài đặt: nhập API key. Phủ lên trên màn hình chat. -->
+  <!-- Màn hình Cài đặt: API key, cách trả lời, dữ liệu. Phủ lên trên màn hình chat. -->
   <div id="settings" class="overlay" hidden>
     <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div class="sheet-head">
@@ -92,8 +104,36 @@
       </section>
 
       <section class="group">
+        <h3>Cách Claude trả lời</h3>
+
+        <label for="effort">Mức suy nghĩ</label>
+        <select id="effort"></select>
+        <p class="muted small-gap">Mức càng cao, Claude nghĩ càng kỹ nhưng trả lời chậm hơn và tốn tiền hơn.</p>
+
+        <form id="system-form">
+          <label for="system-input">Lời dặn nền</label>
+          <textarea id="system-input" rows="4" placeholder=""></textarea>
+          <p class="muted small-gap">Lời dặn này được gửi kèm mọi câu hỏi. Ví dụ: "Trả lời ngắn gọn, giải thích như cho người mới học." Để trống là dùng lời dặn mặc định.</p>
+          <div class="row">
+            <button class="btn" type="submit">Lưu lời dặn</button>
+            <span id="system-saved" class="muted" role="status" hidden>Đã lưu.</span>
+          </div>
+        </form>
+      </section>
+
+      <section class="group">
+        <h3>Đính kèm và tìm web</h3>
+        <ul class="notes first">
+          <li><strong>Ảnh, PDF, Word, Excel, file chữ:</strong> Claude đọc được. File Word và Excel chỉ lấy phần chữ và số.</li>
+          <li><strong>Video:</strong> Claude không xem được video. App cắt ra vài khung hình để gửi, và không có tiếng.</li>
+          <li><strong>Nút Web:</strong> bật lên thì Claude được tìm trên mạng và đọc trang web. Mỗi lượt tìm tốn thêm khoảng 1 xu đô, cộng tiền đọc kết quả.</li>
+          <li>Ảnh và file được gửi lại ở mỗi lượt hỏi trong cùng cuộc trò chuyện, nên cuộc trò chuyện có nhiều file sẽ tốn hơn.</li>
+        </ul>
+      </section>
+
+      <section class="group">
         <h3>Dữ liệu trong máy này</h3>
-        <p class="muted">Các cuộc trò chuyện lưu ngay trong trình duyệt của máy này. Máy khác không thấy. Xóa dữ liệu trang web trong trình duyệt là mất.</p>
+        <p class="muted">Các cuộc trò chuyện, kể cả ảnh và file đã gửi, lưu ngay trong trình duyệt của máy này. Máy khác không thấy. Xóa dữ liệu trang web trong trình duyệt là mất.</p>
         <button id="wipe" class="btn danger" type="button">Xóa mọi cuộc trò chuyện</button>
       </section>
 
@@ -102,6 +142,7 @@
   </div>
 
   <script src="store.js"></script>
+  <script src="files.js"></script>
   <script src="claude.js"></script>
   <script src="app.js"></script>
 </body>

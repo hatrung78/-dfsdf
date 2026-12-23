@@ -1,7 +1,7 @@
 // Cất các file của app vào máy để mở được khi mạng chậm hoặc mất mạng.
 // Sửa file nào thì tăng số phiên bản ở đây và BUILD trong app.js, nếu không máy vẫn dùng bản cũ.
-const CACHE = 'chat-claude-1';
-const FILES = ['./', 'styles.css', 'store.js', 'claude.js', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 'chat-claude-2';
+const FILES = ['./', 'styles.css', 'store.js', 'files.js', 'claude.js', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
