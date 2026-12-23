@@ -143,7 +143,9 @@
         blocks.push({
           type: 'text',
           text: 'Video đính kèm: ' + a.name + ', dài ' + seconds(a.duration) + '. Dưới đây là ' + a.frames.length
-            + ' khung hình cắt ra theo thứ tự thời gian. Không có âm thanh, và bạn không thấy được những gì xảy ra giữa các khung.',
+            + ' khung hình cắt ra theo thứ tự thời gian. Không có âm thanh, và bạn không thấy được những gì xảy ra giữa các khung.'
+            // Chỉ thêm câu này khi app phải dừng cắt giữa chừng, để các video đã gửi trước đây vẫn cho ra đúng nội dung cũ.
+            + (a.cut ? ' App phải dừng cắt giữa chừng, nên phần video sau khung hình cuối cùng không có hình.' : ''),
         });
         for (const f of a.frames) {
           blocks.push({ type: 'text', text: 'Khung hình ở giây thứ ' + f.t + ':' });

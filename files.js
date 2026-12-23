@@ -6,7 +6,7 @@
    - PDF: gửi nguyên file.
    - File chữ (txt, csv, code...): đọc chữ ra.
    - Word (.docx), Excel (.xlsx): thực chất là file nén chứa XML. App giải nén và rút chữ ra.
-   - Video: Claude không xem được video. App cắt ra một số khung hình và gửi như ảnh. Không có tiếng. */
+   - Video: Claude không xem được video chạy. App cắt ra các khung hình (khoảng mỗi giây một khung) và gửi như ảnh. Không có tiếng. */
 (function (root) {
   'use strict';
 
@@ -55,6 +55,8 @@
     ctx.fillRect(0, 0, cw, ch);
     ctx.drawImage(source, 0, 0, cw, ch);
     const data = canvas.toDataURL('image/jpeg', quality).split(',')[1] || '';
+    // Trả bộ nhớ của tấm bảng ngay. iPhone giới hạn tổng bộ nhớ cho canvas, chờ trình duyệt tự dọn thì gửi nhiều ảnh dễ bị hỏng.
+    canvas.width = 0; canvas.height = 0;
     if (!data) fail('Không xử lý được ảnh này.');
     return { data, w: cw, h: ch };
   }
@@ -77,36 +79,177 @@
     target.addEventListener('error', bad);
   });
 
-  async function readVideo(file) {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // Tua tới giây thứ t và chờ tới khi trình duyệt có hình ở đó.
+  async function seekTo(video, t) {
+    // Đăng ký trước khi tua, để không lỡ lúc khung hình được vẽ.
+    const painted = new Promise((resolve) => {
+      if (typeof video.requestVideoFrameCallback === 'function') video.requestVideoFrameCallback(() => resolve());
+    });
+    video.currentTime = t;
+    await once(video, 'seeked', 8000);
+    // Safari báo "tua xong" hơi sớm, vẽ ngay dễ ra hình trống. Chờ khung hình được vẽ, lâu nhất là một nhịp ngắn.
+    await Promise.race([painted, sleep(120)]);
+  }
+
+  // Chờ video cho biết độ dài và kích thước.
+  // Trả về false nếu hết giờ mà chưa có. Ném lỗi nếu trình duyệt báo thẳng là không đọc được file.
+  async function waitMeta(video, ms) {
+    if (video.readyState >= 1) return true;
+    try { await once(video, 'loadedmetadata', ms); return true; }
+    catch (err) { if (err && err.message === 'timeout') return false; throw err; }
+  }
+
+  // iPhone đôi khi chỉ chịu tải và giải mã hình sau khi video đã được phát.
+  // Phát thử một nhịp rồi dừng. Video đã tắt tiếng nên không phát ra âm thanh.
+  async function prime(video) {
+    try {
+      const playing = video.play();
+      if (playing && playing.then) await Promise.race([playing.catch(() => {}), sleep(1500)]);
+      await sleep(150);
+      video.pause();
+    } catch { /* không phát được cũng không sao: vẫn thử tua tiếp */ }
+  }
+
+  // Vẽ khung hình đang hiện của video ra JPEG.
+  // Dùng chung một tấm bảng cho mọi khung hình, vì iPhone giới hạn tổng bộ nhớ dành cho canvas.
+  function makeGrabber(video) {
+    const k = Math.min(1, FRAME_EDGE / Math.max(video.videoWidth, video.videoHeight));
+    const w = Math.max(1, Math.round(video.videoWidth * k));
+    const h = Math.max(1, Math.round(video.videoHeight * k));
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    // Tấm bảng tí hon (16 x 16) để kiểm tra trình duyệt có thật sự vẽ ra hình không.
+    const probe = document.createElement('canvas');
+    probe.width = 16; probe.height = 16;
+    const pctx = probe.getContext('2d', { willReadFrequently: true });
+
+    /* Trả về { data, flat, empty, sig }:
+         empty: trình duyệt không vẽ gì cả (chưa giải mã được hình) -> khung này bỏ.
+         flat:  cả khung chỉ có một màu. Có thể là cảnh đen thật trong video, nên vẫn giữ.
+         sig:   "dấu vân tay" của khung hình. Hai khung liền nhau trùng dấu nghĩa là hình y hệt nhau. */
+    function grab() {
+      // Tô sẵn một màu hồng chói gần như không gặp trong video thật. Vẽ xong mà vẫn y màu đó nghĩa là chưa vẽ được gì.
+      pctx.fillStyle = '#ff00ff';
+      pctx.fillRect(0, 0, 16, 16);
+      pctx.drawImage(video, 0, 0, 16, 16);
+      const px = pctx.getImageData(0, 0, 16, 16).data;
+      const lo = [255, 255, 255];
+      const hi = [0, 0, 0];
+      let sig = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        for (let c = 0; c < 3; c++) {
+          if (px[i + c] < lo[c]) lo[c] = px[i + c];
+          if (px[i + c] > hi[c]) hi[c] = px[i + c];
+          sig = (Math.imul(sig, 31) + px[i + c]) | 0;
+        }
+      }
+      const flat = (hi[0] - lo[0]) + (hi[1] - lo[1]) + (hi[2] - lo[2]) <= 12;
+      const empty = flat && lo[0] > 245 && hi[1] < 10 && lo[2] > 245;
+      if (empty) return { data: '', flat: true, empty: true, sig };
+
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(video, 0, 0, w, h);
+      const data = canvas.toDataURL('image/jpeg', 0.8).split(',')[1] || '';
+      return { data, flat, empty: !data, sig };
+    }
+    // Trả bộ nhớ ngay, không chờ trình duyệt tự dọn.
+    function release() { canvas.width = 0; canvas.height = 0; probe.width = 0; probe.height = 0; }
+    return { grab, release };
+  }
+
+  /* Cắt video thành các khung hình. onProgress(chữ) được gọi để giao diện báo đang làm tới đâu.
+     Cách làm này chạy được trên cả máy tính lẫn iPhone:
+       - chỉ chờ biết độ dài video rồi tua từng điểm, không chờ tải xong cả video;
+       - khung nào trình duyệt không vẽ ra được thì thử "mồi" bằng cách phát thử, rồi mới bỏ. */
+  async function readVideo(file, onProgress) {
+    const say = (text) => { if (onProgress) onProgress(text); };
     const url = URL.createObjectURL(file);
     const video = document.createElement('video');
     video.muted = true;
+    video.defaultMuted = true;
     video.playsInline = true;
+    video.setAttribute('playsinline', '');   // iPhone: thiếu dòng này thì video đòi mở toàn màn hình
     video.preload = 'auto';
+    // Gắn video vào trang, gần như vô hình (xem .offscreen-video). iPhone dễ chịu tải và giải mã hơn khi video nằm trong trang.
+    video.className = 'offscreen-video';
+    video.setAttribute('aria-hidden', 'true');
+    video.tabIndex = -1;
+    let grabber = null;
+    let primed = false;   // đã phát thử lần nào chưa. Chỉ làm một lần cho mỗi video.
     try {
+      say('Đang mở video');
+      document.body.append(video);
       video.src = url;
       video.load();
-      try { await once(video, 'loadeddata', 20000); }
-      catch { fail('Trình duyệt không mở được video này. Hãy thử file MP4.'); }
+      // Chỉ cần biết độ dài và kích thước là bắt đầu được.
+      // Không chờ sự kiện "loadeddata" (đã tải xong dữ liệu đầu): iPhone không tải sẵn video nên sự kiện đó có thể không bao giờ tới.
+      let ready = false;
+      try {
+        ready = await waitMeta(video, 4000);
+        // Chờ mãi chưa thấy gì: có máy phải phát thử thì video mới chịu tải.
+        if (!ready) { primed = true; await prime(video); ready = await waitMeta(video, 26000); }
+      } catch { ready = false; }
+      if (!ready) fail('Trình duyệt không mở được video này. Hãy thử video dạng MP4. Video quay bằng iPhone thì nên gửi từ chính iPhone.');
 
-      const duration = video.duration;
-      if (!isFinite(duration) || duration <= 0 || !video.videoWidth) fail('Không đọc được độ dài của video này.');
-
-      // Khoảng mỗi giây một khung, ít nhất 6 và nhiều nhất 60 khung, rải đều.
-      const count = Math.max(6, Math.min(60, Math.round(duration)));
-      const frames = [];
-      for (let i = 0; i < count; i++) {
-        const t = duration * (i + 0.5) / count;
-        try {
-          video.currentTime = t;
-          await once(video, 'seeked', 8000);
-        } catch { continue; }
-        const out = shrink(video, video.videoWidth, video.videoHeight, FRAME_EDGE, 0.8);
-        frames.push({ t: Math.round(t * 10) / 10, data: out.data });
+      // Video quay bằng trình duyệt (WebM) thường chưa ghi độ dài. Tua thật xa để trình duyệt tự đo.
+      if (video.duration === Infinity) {
+        try { video.currentTime = 1e7; await once(video, 'durationchange', 8000); } catch { /* xét ở ngay dưới */ }
       }
-      if (!frames.length) fail('Không cắt được khung hình nào từ video này.');
-      return { kind: 'video', name: file.name || 'video', duration: Math.round(duration * 10) / 10, frames };
+      // Chưa biết kích thước hình: phát thử một nhịp rồi xem lại.
+      if (!video.videoWidth && !primed) { primed = true; await prime(video); }
+      const duration = video.duration;
+      if (!isFinite(duration) || duration <= 0) fail('Không đọc được độ dài của video này.');
+      if (!video.videoWidth) fail('File này không có hình để cắt.');
+
+      // Khoảng mỗi giây một khung, ít nhất 6 và nhiều nhất 60 khung, rải đều cả video.
+      const count = Math.max(6, Math.min(60, Math.round(duration)));
+      grabber = makeGrabber(video);
+      await sleep(200);   // Safari: tua ngay sau khi mở thì có lúc không nhận được tín hiệu "tua xong"
+
+      const frames = [];
+      const started = Date.now();
+      let misses = 0;     // số lần liên tiếp không lấy được hình
+      let cut = false;    // phải dừng giữa chừng
+      let prev = null;    // dấu vân tay của khung hình vừa lấy
+      for (let i = 0; i < count; i++) {
+        // Bốn lần liền không được, hoặc đã quá 3 phút: máy này không tua nổi video, dừng lại và dùng những gì đã có.
+        if (misses >= 4 || Date.now() - started > 180000) { cut = true; break; }
+        say('Đang cắt khung hình ' + (i + 1) + '/' + count);
+        const t = duration * (i + 0.5) / count;
+        let shot = null;
+        try { await seekTo(video, t); shot = grabber.grab(); } catch { shot = null; }
+        /* Ba dấu hiệu trình duyệt chưa đưa ra hình thật: không vẽ gì, hình chỉ một màu, hoặc hình y hệt khung trước
+           (tua rồi mà vẫn vẽ lại hình cũ). Gặp một trong ba thì phát thử video một lần rồi lấy lại khung này.
+           Nếu video vốn đứng yên thật thì lần thử lại cho ra đúng hình đó, không mất gì ngoài một hai giây. */
+        const suspect = !shot || shot.flat || (prev !== null && shot.sig === prev);
+        if (suspect && !primed) {
+          primed = true;
+          await prime(video);
+          try { await seekTo(video, Math.max(0, Math.min(t + 0.05, duration - 0.01))); shot = grabber.grab(); }
+          catch { /* giữ kết quả của lần thử đầu */ }
+        }
+        if (!shot || shot.empty) { misses++; continue; }
+        misses = 0;
+        prev = shot.sig;
+        frames.push({ t: Math.round(t * 10) / 10, data: shot.data, flat: shot.flat });
+      }
+
+      // Không có khung nào, hoặc mọi khung đều chỉ một màu: trình duyệt đã không giải mã được hình.
+      if (!frames.some((f) => !f.flat)) fail('Không lấy được hình nào từ video này. Hãy thử video khác, hoặc gửi ảnh chụp màn hình.');
+      const out = {
+        kind: 'video', name: file.name || 'video', duration: Math.round(duration * 10) / 10,
+        frames: frames.map((f) => ({ t: f.t, data: f.data })),
+      };
+      if (cut) out.cut = true;   // chỉ cắt được phần đầu của video
+      return out;
     } finally {
+      if (grabber) grabber.release();
+      try { video.pause(); } catch { /* bỏ qua */ }
+      video.remove();
       video.removeAttribute('src');
       video.load();
       URL.revokeObjectURL(url);
@@ -299,12 +442,13 @@
     return { kind: 'text', name: file.name || 'file', text: clip(text, file.name) };
   }
 
-  /** Đọc một file người dùng chọn. Trả về một "đính kèm" để hiện và để gửi. Lỗi thì ném Error có câu tiếng Việt. */
-  async function read(file) {
+  /** Đọc một file người dùng chọn. Trả về một "đính kèm" để hiện và để gửi. Lỗi thì ném Error có câu tiếng Việt.
+      onProgress(chữ): với file đọc lâu (video), báo đang làm tới đâu. */
+  async function read(file, onProgress) {
     const type = (file.type || '').toLowerCase();
     const e = ext(file.name);
     if (type.startsWith('image/') || ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif', 'bmp'].includes(e)) return readImage(file);
-    if (type.startsWith('video/') || ['mp4', 'mov', 'm4v', 'webm'].includes(e)) return readVideo(file);
+    if (type.startsWith('video/') || ['mp4', 'mov', 'm4v', 'webm'].includes(e)) return readVideo(file, onProgress);
     if (type.startsWith('audio/') || ['mp3', 'm4a', 'wav', 'aac', 'ogg'].includes(e)) fail('Claude không nghe được âm thanh.');
     if (type === 'application/pdf' || e === 'pdf') return readPdf(file);
     if (e === 'docx') return readDocx(file);
@@ -315,7 +459,7 @@
 
   // Câu ngắn mô tả một đính kèm, dùng trên các nhãn trong giao diện.
   function label(a) {
-    if (a.kind === 'video') return a.name + ' · ' + a.frames.length + ' khung hình, không tiếng';
+    if (a.kind === 'video') return a.name + ' · ' + a.frames.length + ' khung hình' + (a.cut ? ' (chưa hết video)' : '') + ', không tiếng';
     if (a.kind === 'pdf') return a.name + ' · PDF';
     return a.name;
   }

@@ -6,7 +6,7 @@
   'use strict';
 
   // Số phiên bản. Sửa app thì tăng số này và tăng cả CACHE trong sw.js cho khớp.
-  const BUILD = '3';
+  const BUILD = '4';
 
   const Store = window.Store;
   const Claude = window.Claude;
@@ -428,6 +428,7 @@
     $('model').disabled = on;
     $('attach').disabled = on;
     $('web').disabled = on;
+    if (on) closeAttachMenu();
   }
 
   // Dòng trạng thái có ba chấm nhảy: "Đang suy nghĩ…", "Đang tìm trên mạng: …".
@@ -632,6 +633,22 @@
 
   // ---------- Đính kèm file ----------
 
+  // Bảng chọn nhỏ của nút đính kèm: Ảnh, Video, File.
+  function openAttachMenu() {
+    $('attach-menu').hidden = false;
+    $('attach').setAttribute('aria-expanded', 'true');
+    // Trên máy tính, đưa con trỏ vào mục đầu để dùng được phím mũi tên.
+    const first = $('attach-menu').querySelector('[data-pick]');
+    if (first && !isTouch()) first.focus();
+  }
+  function closeAttachMenu() {
+    $('attach-menu').hidden = true;
+    $('attach').setAttribute('aria-expanded', 'false');
+  }
+
+  // Dòng chữ của một file đang được đọc. Video thì có thêm tiến độ, ví dụ "Đang cắt khung hình 12/60".
+  const busyText = (p) => (p.note ? p.note + ' · ' + p.name : 'Đang đọc ' + p.name + '…');
+
   function renderPending() {
     const box = $('attachments');
     box.textContent = '';
@@ -639,6 +656,7 @@
     for (const p of state.pending) {
       const chip = document.createElement('span');
       chip.className = 'chip' + (p.status === 'busy' ? ' busy' : p.status === 'bad' ? ' bad' : '');
+      chip.dataset.id = p.id;
       const name = document.createElement('span');
       name.className = 'chip-name';
       if (p.status === 'ok') {
@@ -649,7 +667,7 @@
         icon.className = 'chip-icon';
         icon.textContent = p.status === 'busy' ? '…' : '!';
         chip.append(icon);
-        name.textContent = p.status === 'busy' ? 'Đang đọc ' + p.name + '…' : p.name + ': ' + p.error;
+        name.textContent = p.status === 'busy' ? busyText(p) : p.name + ': ' + p.error;
       }
       const remove = document.createElement('button');
       remove.type = 'button';
@@ -675,7 +693,12 @@
       state.pending.push(item);
       renderPending();
       try {
-        item.att = await Files.read(file);
+        item.att = await Files.read(file, (note) => {
+          // Chỉ sửa dòng chữ của đúng file này, không vẽ lại cả hàng: video báo tiến độ hàng chục lần, vẽ lại hết sẽ nháy.
+          item.note = note;
+          const el = $('attachments').querySelector('.chip[data-id="' + item.id + '"] .chip-name');
+          if (el) el.textContent = busyText(item);
+        });
         item.status = 'ok';
       } catch (err) {
         item.status = 'bad';
@@ -876,12 +899,36 @@
   });
   $('system-input').addEventListener('input', () => { $('system-saved').hidden = true; });
 
-  $('attach').addEventListener('click', () => $('file-input').click());
-  $('file-input').addEventListener('change', (e) => {
-    const files = Array.from(e.target.files || []);
-    e.target.value = '';   // để chọn lại đúng file đó lần nữa vẫn được
-    addFiles(files);
+  // Nút đính kèm mở bảng chọn Ảnh / Video / File. Mỗi mục có một ô chọn file riêng, chỉ nhận đúng loại đó.
+  $('attach').addEventListener('click', () => { if ($('attach-menu').hidden) openAttachMenu(); else closeAttachMenu(); });
+  $('attach-menu').addEventListener('click', (e) => {
+    const item = e.target.closest('[data-pick]');
+    if (!item) return;
+    closeAttachMenu();
+    // Mở bảng chọn file ngay trong chính lần bấm này. Làm trễ hơn thì iPhone không cho mở.
+    $(item.dataset.pick).click();
   });
+  $('attach-menu').addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const items = Array.from($('attach-menu').querySelectorAll('[data-pick]'));
+    const i = items.indexOf(document.activeElement);
+    const next = e.key === 'ArrowDown' ? (i + 1) % items.length : (i <= 0 ? items.length - 1 : i - 1);
+    items[next].focus();
+  });
+  // Chạm ra ngoài thì đóng bảng chọn.
+  // Dùng "pointerdown" (vừa chạm xuống) chứ không dùng "click": trên iPhone, chạm vào vùng trống không sinh ra click.
+  document.addEventListener('pointerdown', (e) => {
+    if ($('attach-menu').hidden) return;
+    if (!(e.target instanceof Element) || !e.target.closest('.attach-wrap')) closeAttachMenu();
+  });
+  for (const id of ['file-image', 'file-video', 'file-input']) {
+    $(id).addEventListener('change', (e) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';   // để chọn lại đúng file đó lần nữa vẫn được
+      addFiles(files);
+    });
+  }
   // Dán ảnh chụp màn hình thẳng vào ô nhập (Ctrl + V).
   $('input').addEventListener('paste', (e) => {
     const files = Array.from((e.clipboardData && e.clipboardData.files) || []);
@@ -897,6 +944,7 @@
   $('wipe').addEventListener('click', wipe);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (!$('attach-menu').hidden) { closeAttachMenu(); $('attach').focus(); return; }
     if (!$('settings').hidden) closeSettings(); else closeSidebar();
   });
 

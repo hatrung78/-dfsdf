@@ -1,6 +1,6 @@
 // Cất các file của app vào máy để mở được khi mạng chậm hoặc mất mạng.
 // Sửa file nào thì tăng số phiên bản ở đây và BUILD trong app.js, nếu không máy vẫn dùng bản cũ.
-const CACHE = 'chat-claude-3';
+const CACHE = 'chat-claude-4';
 const FILES = ['./', 'styles.css', 'store.js', 'files.js', 'memory.js', 'compact.js', 'claude.js', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

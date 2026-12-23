@@ -55,9 +55,29 @@
         <!-- Các file đang chờ gửi hiện ở đây. -->
         <div id="attachments" class="attachments" hidden></div>
         <div class="composer-row">
-          <button id="attach" class="tool-btn" type="button" aria-label="Đính kèm ảnh, video hoặc file" title="Đính kèm ảnh, video hoặc file">
-            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.5 3.5 0 0 1 5 5l-8.5 8.4a2 2 0 0 1-2.8-2.8l7.7-7.7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </button>
+          <!-- Nút đính kèm mở một bảng chọn nhỏ. Mỗi mục mở đúng loại file của nó,
+               để trên điện thoại bấm "Video" là thấy ngay các video trong máy. -->
+          <div class="attach-wrap">
+            <button id="attach" class="tool-btn" type="button" aria-label="Đính kèm ảnh, video hoặc file" title="Đính kèm ảnh, video hoặc file" aria-haspopup="menu" aria-expanded="false" aria-controls="attach-menu">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.5 3.5 0 0 1 5 5l-8.5 8.4a2 2 0 0 1-2.8-2.8l7.7-7.7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div id="attach-menu" class="menu" role="menu" aria-label="Chọn thứ muốn đính kèm" hidden>
+              <button class="menu-item" type="button" role="menuitem" data-pick="file-image">
+                <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2.5"/><circle cx="9" cy="9.5" r="1.6"/><path d="M4.5 17l4.5-4.5 3.5 3.5 2.5-2.5 4.5 4.5"/></g></svg>
+                <span class="menu-text"><strong>Ảnh</strong><small>Ảnh trong máy hoặc chụp mới</small></span>
+              </button>
+              <button class="menu-item" type="button" role="menuitem" data-pick="file-video">
+                <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6" width="12" height="12" rx="2.5"/><path d="M15.5 10.5l5-3v9l-5-3z"/></g></svg>
+                <span class="menu-text"><strong>Video</strong><small>App cắt thành khung hình, không có tiếng</small></span>
+              </button>
+              <button class="menu-item" type="button" role="menuitem" data-pick="file-input">
+                <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 3.5h6L18 8v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M13.5 3.5V8H18"/></g></svg>
+                <span class="menu-text"><strong>File</strong><small>PDF, Word, Excel, file chữ</small></span>
+              </button>
+            </div>
+          </div>
+          <input id="file-image" type="file" accept="image/*" multiple hidden>
+          <input id="file-video" type="file" accept="video/*" multiple hidden>
           <input id="file-input" type="file" multiple hidden>
           <button id="web" class="tool-btn" type="button" aria-pressed="false">
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.9 5.2 3.9 8.5s-1.3 6.1-3.9 8.5c-2.6-2.4-3.9-5.2-3.9-8.5s1.3-6.1 3.9-8.5z"/></g></svg>
@@ -147,7 +167,7 @@
         <h3>Đính kèm và tìm web</h3>
         <ul class="notes first">
           <li><strong>Ảnh, PDF, Word, Excel, file chữ:</strong> Claude đọc được. File Word và Excel chỉ lấy phần chữ và số.</li>
-          <li><strong>Video:</strong> Claude không xem được video. App cắt ra vài khung hình để gửi, và không có tiếng.</li>
+          <li><strong>Video:</strong> bấm nút kẹp giấy rồi chọn <strong>Video</strong>. Claude không xem được video chạy, nên app cắt video thành các khung hình (khoảng mỗi giây một khung, nhiều nhất 60) rồi gửi như ảnh. Không có tiếng.</li>
           <li><strong>Nút Web:</strong> bật sẵn. Khi bật, Claude tự tìm trên mạng và đọc trang web lúc cần. Mỗi lượt tìm tốn thêm khoảng 1 xu đô, cộng tiền đọc kết quả.</li>
           <li>Ảnh và file được gửi lại ở mỗi lượt hỏi trong cùng cuộc trò chuyện, nên cuộc trò chuyện có nhiều file sẽ tốn hơn.</li>
           <li><strong>Cuộc trò chuyện rất dài:</strong> chỉ khi gần đầy sức đọc của Claude, app mới tự tóm gọn phần cũ để bạn chat tiếp. Màn hình vẫn hiện đủ mọi tin nhắn.</li>
