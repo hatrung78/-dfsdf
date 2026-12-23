@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <!-- Trang này giữ API key, nên chỉ cho chạy mã của chính app và chỉ cho gửi dữ liệu tới api.anthropic.com. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.anthropic.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Dặn Google và các máy tìm kiếm đừng đưa trang này vào kết quả. -->
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f3ee" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1b1a18" media="(prefers-color-scheme: dark)">
+  <title>Trò chuyện</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Trò chuyện">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <div id="app" class="app">
+
+    <aside id="sidebar" class="sidebar" aria-label="Các cuộc trò chuyện">
+      <div class="sidebar-top">
+        <button id="new-chat" class="btn primary wide" type="button">Cuộc trò chuyện mới</button>
+      </div>
+      <nav id="conversations" class="conversations"></nav>
+      <div class="sidebar-bottom">
+        <span id="key-status" class="muted"></span>
+        <button id="open-settings" class="btn link" type="button">Cài đặt</button>
+      </div>
+    </aside>
+    <div id="scrim" class="scrim" hidden></div>
+
+    <section class="main">
+      <header class="topbar">
+        <button id="menu" class="icon-btn" type="button" aria-label="Mở danh sách cuộc trò chuyện">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+        <h1 id="title" class="title">Cuộc trò chuyện mới</h1>
+        <label class="model-pick">
+          <span class="visually-hidden">Model</span>
+          <select id="model" aria-label="Chọn model"></select>
+        </label>
+      </header>
+
+      <div id="messages" class="messages" aria-live="polite"></div>
+
+      <form id="composer" class="composer">
+        <textarea id="input" rows="1" placeholder="Nhập tin nhắn…" aria-label="Tin nhắn"></textarea>
+        <button id="send" class="btn primary" type="submit">Gửi</button>
+        <button id="stop" class="btn" type="button" hidden>Dừng</button>
+      </form>
+    </section>
+  </div>
+
+  <!-- Màn hình Cài đặt: nhập API key. Phủ lên trên màn hình chat. -->
+  <div id="settings" class="overlay" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="sheet-head">
+        <h2 id="settings-title">Cài đặt</h2>
+        <button id="close-settings" class="icon-btn always" type="button" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+
+      <section class="group">
+        <h3>API key của Claude</h3>
+        <p id="key-current" class="muted"></p>
+
+        <form id="key-form" autocomplete="off">
+          <label for="key-input">Dán key vào đây</label>
+          <input id="key-input" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="sk-ant-…">
+          <p id="key-error" class="error" role="alert" hidden></p>
+          <div class="row">
+            <button class="btn primary" type="submit">Lưu key</button>
+            <button id="key-delete" class="btn danger" type="button" hidden>Xóa key khỏi máy này</button>
+          </div>
+        </form>
+
+        <ul class="notes">
+          <li>Key chỉ lưu trong máy này. App chỉ gửi key tới <strong>api.anthropic.com</strong>, không gửi đi đâu khác.</li>
+          <li>Tạo key ở Claude Console, mục <strong>Keys</strong>. Nên tạo riêng một key cho mỗi máy, để mất máy nào thì xóa đúng key đó.</li>
+          <li>Đặt hạn mức chi (Spend limits) trong Console để key có lộ cũng không bị tiêu quá mức.</li>
+          <li>Không dán key trên máy dùng chung hoặc máy của người khác.</li>
+        </ul>
+      </section>
+
+      <section class="group">
+        <h3>Dữ liệu trong máy này</h3>
+        <p class="muted">Các cuộc trò chuyện lưu ngay trong trình duyệt của máy này. Máy khác không thấy. Xóa dữ liệu trang web trong trình duyệt là mất.</p>
+        <button id="wipe" class="btn danger" type="button">Xóa mọi cuộc trò chuyện</button>
+      </section>
+
+      <p id="build" class="muted small"></p>
+    </div>
+  </div>
+
+  <script src="store.js"></script>
+  <script src="claude.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
